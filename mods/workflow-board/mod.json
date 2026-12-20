@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Workflow Board",
+  "focusable": true,
+  "overlay": {
+    "width": 780,
+    "height": 540
+  },
+  "palette": [
+    {
+      "title": "Workflow Board: Open",
+      "command": "mod.open",
+      "args": {
+        "name": "workflow-board"
+      },
+      "group": "Workflow",
+      "words": "tasks agents blocked reconcile worktree herdr"
+    }
+  ]
+}
