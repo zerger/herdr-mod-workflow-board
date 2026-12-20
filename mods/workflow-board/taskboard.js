@@ -297,3 +297,18 @@ export function filterTodoTree(tree, project) {
   walk(root);
   return { ...tree, root, nodes, total: nodes.length };
 }
+
+// Project filter for parsed batch plans; keeps matching batches and groups.
+export function filterBatchPlans(bp, project) {
+  if (!project || !bp || !bp.groups) return bp;
+  const groups = bp.groups
+    .map((g) => ({
+      ...g,
+      batchGroups: g.batchGroups
+        .map((bg) => ({ ...bg, batches: bg.batches.filter((b) => b.project === project) }))
+        .filter((bg) => bg.batches.length > 0),
+    }))
+    .filter((g) => g.batchGroups.length > 0);
+  const batches = groups.flatMap((g) => g.batchGroups.flatMap((bg) => bg.batches));
+  return { ...bp, groups, batches, total: batches.length };
+}

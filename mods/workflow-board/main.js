@@ -6,7 +6,7 @@
 // Strictly read-only: never kills, sends, labels, or mutates tasks or git repos.
 
 import { View, div } from "gpui-kit";
-import { parseRegistryTree, todoTasks, todoTree, parseBatchPlans, filterTodoTree } from "./taskboard.js";
+import { parseRegistryTree, todoTasks, todoTree, parseBatchPlans, filterTodoTree, filterBatchPlans } from "./taskboard.js";
 import { v_flex, h_flex, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import {
   agents,
@@ -596,20 +596,6 @@ export default class WorkflowBoard extends View {
       );
   }
 
-  filterBatchPlans(bp, project) {
-    if (!project || !bp.groups) return bp;
-    const groups = bp.groups
-      .map((g) => ({
-        ...g,
-        batchGroups: g.batchGroups
-          .map((bg) => ({ ...bg, batches: bg.batches.filter((b) => b.project === project) }))
-          .filter((bg) => bg.batches.length > 0),
-      }))
-      .filter((g) => g.batchGroups.length > 0);
-    const batches = groups.flatMap((g) => g.batchGroups.flatMap((bg) => bg.batches));
-    return { ...bp, groups, batches, total: batches.length };
-  }
-
   batchStateColor(t, state) {
     const s = String(state ?? "").toUpperCase();
     if (s.includes("BLOCKED") || s.includes("FROZEN") || s.includes("FAIL")) return t.blocked ?? t.ansi1;
@@ -703,7 +689,7 @@ export default class WorkflowBoard extends View {
   }
 
   renderBatchPlans(t, cx) {
-    const bp = this.filterBatchPlans(this.batchPlans, this.projectFilter);
+    const bp = filterBatchPlans(this.batchPlans, this.projectFilter);
     if (!bp.loaded) return div().p(16).text_color(t.dim).child("Loading registry/batch-plans/*.json…");
     if (bp.error) return div().p(16).text_color(t.blocked ?? t.ansi1).child(`Cannot read registry/batch-plans/*.json: ${bp.error}`);
     if (!bp.groups.length) return div().p(16).text_color(t.dim).child("No batch plans in registry/batch-plans/*.json.");
@@ -903,7 +889,7 @@ export default class WorkflowBoard extends View {
     const tbRaw = this.taskBoard;
     const bpRaw = this.batchPlans;
     const tb = filterTodoTree(tbRaw, this.projectFilter);
-    const bp = this.filterBatchPlans(bpRaw, this.projectFilter);
+    const bp = filterBatchPlans(bpRaw, this.projectFilter);
     const todo = todoTasks(tb);
     const projectOptions = Array.from(new Set([
       ...todoTasks(tbRaw).open.concat(todoTasks(tbRaw).done).map((n) => n.project || n.line),

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseRegistryTree, todoTasks, parseBatchPlans, todoTree, filterTodoTree } from "../mods/workflow-board/taskboard.js";
+import { parseRegistryTree, todoTasks, parseBatchPlans, todoTree, filterTodoTree, filterBatchPlans } from "../mods/workflow-board/taskboard.js";
 
 const NOW = new Date("2026-12-19T12:00:00+08:00");
 const FIXTURE = {
@@ -265,4 +265,21 @@ test("filterTodoTree keeps matching project subtrees and drops others", () => {
   assert.deepEqual(todoTasks(demo).open.map((n) => n.id), ["T-1", "T-2"]);
   assert.equal(filterTodoTree(tree, "other-project").root, null);
   assert.equal(filterTodoTree(tree, ""), tree);
+});
+
+test("filterBatchPlans filters groups and totals by project", () => {
+  const plans = parseBatchPlans([
+    "__BATCH_FILE__a.json",
+    JSON.stringify({ project: "proj-a", batches: [{ id: "A1", title: "one" }, { id: "A2", title: "two" }] }),
+    "__BATCH_FILE__b.json",
+    JSON.stringify({ project: "proj-b", batches: [{ id: "B1", title: "three" }] }),
+  ].join("\n"));
+  const a = filterBatchPlans(plans, "proj-a");
+  assert.equal(a.total, 2);
+  assert.equal(a.groups.length, 1);
+  assert.deepEqual(a.groups[0].batchGroups[0].batches.map((b) => b.id), ["A1", "A2"]);
+  const none = filterBatchPlans(plans, "missing");
+  assert.equal(none.total, 0);
+  assert.deepEqual(none.groups, []);
+  assert.equal(filterBatchPlans(plans, ""), plans);
 });
