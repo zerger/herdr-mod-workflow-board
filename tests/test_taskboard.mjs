@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseRegistryTree, todoTasks, parseBatchPlans, todoTree } from "../mods/workflow-board/taskboard.js";
+import { parseRegistryTree, todoTasks, parseBatchPlans, todoTree, filterTodoTree } from "../mods/workflow-board/taskboard.js";
 
 const NOW = new Date("2026-12-19T12:00:00+08:00");
 const FIXTURE = {
@@ -255,4 +255,14 @@ test("todoTree returns null for an empty or fully closed tree", () => {
   assert.equal(todoTree(closed, false), null);
   const full = todoTree(closed, true);
   assert.equal(full.todoStats.done, 1);
+});
+
+test("filterTodoTree keeps matching project subtrees and drops others", () => {
+  const tree = parseRegistryTree(FIXTURE, NOW);
+  const demo = filterTodoTree(tree, "demo-project");
+  assert.equal(demo.root.id, "GLOBAL-GOAL");
+  assert.deepEqual(demo.root.children.map((n) => n.id), ["PH-A"]);
+  assert.deepEqual(todoTasks(demo).open.map((n) => n.id), ["T-1", "T-2"]);
+  assert.equal(filterTodoTree(tree, "other-project").root, null);
+  assert.equal(filterTodoTree(tree, ""), tree);
 });

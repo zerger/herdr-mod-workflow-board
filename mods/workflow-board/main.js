@@ -6,7 +6,7 @@
 // Strictly read-only: never kills, sends, labels, or mutates tasks or git repos.
 
 import { View, div } from "gpui-kit";
-import { parseRegistryTree, todoTasks, todoTree, parseBatchPlans } from "./taskboard.js";
+import { parseRegistryTree, todoTasks, todoTree, parseBatchPlans, filterTodoTree } from "./taskboard.js";
 import { v_flex, h_flex, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import {
   agents,
@@ -116,6 +116,8 @@ export default class WorkflowBoard extends View {
     this.batchPlans = { loaded: false, at: 0, groups: [], batches: [], files: [], total: 0, error: null };
     this.batchPlansLoading = false;
     this.selectedTodoId = null;
+    this.projectFilter = "";
+    this.projectMenuOpen = false;
     this.collapsedTodos = new Set();
     this.todoScroll = VirtualListScrollHandle.new();
     this.showDone = false;
@@ -412,17 +414,18 @@ export default class WorkflowBoard extends View {
     return h_flex()
       .id(`wf-todo-${String(node.id).replace(/[^a-zA-Z0-9_-]/g, "_")}`)
       .w_full()
-      .h(26)
+      .h(24)
       .flex_none()
       .pl(6 + depth * 14)
-      .pr(6)
+      .pr(4)
       .gap(5)
       .items_center()
-      .rounded(4)
-      .bg(selected ? t.selected : t.surface)
+      .rounded(3)
+      .when(selected, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover))
       .cursor_pointer()
       .child(div().flex_none().text_color(stColor).child(this.todoGlyph(node.state)))
-      .child(div().flex_1().min_w(0).text_color(selected ? t.foreground : t.muted).truncate().child(node.title || node.id))
+      .child(div().flex_1().min_w(0).text_color(selected ? t.foreground : t.foreground).truncate().child(node.title || node.id))
       .when(Boolean(node.priority), (el) => el.child(div().flex_none().text_size(9.5).text_color(node.priority === "P0" ? (t.blocked ?? t.ansi1) : t.muted).child(node.priority)))
       .child(div().flex_none().px(4).py(1).rounded(3).bg(t.raised).text_size(9).text_color(stColor).child(node.state || "—"));
   }
@@ -433,14 +436,15 @@ export default class WorkflowBoard extends View {
     return h_flex()
       .id(`wf-todo-group-${String(node.id).replace(/[^a-zA-Z0-9_-]/g, "_")}`)
       .w_full()
-      .h(26)
+      .h(24)
       .flex_none()
       .pl(6 + depth * 14)
-      .pr(6)
+      .pr(4)
       .gap(5)
       .items_center()
-      .rounded(4)
-      .bg(selected ? t.selected : t.chrome)
+      .rounded(3)
+      .when(selected, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover))
       .cursor_pointer()
       .child(div().flex_none().text_color(t.muted).child(collapsed ? "▸" : "▾"))
       .child(div().flex_1().min_w(0).font_semibold().text_size(11).text_color(t.foreground).truncate().child(node.title || node.id))
@@ -491,7 +495,7 @@ export default class WorkflowBoard extends View {
   }
 
   renderTaskBoard(t, cx) {
-    const tb = this.taskBoard;
+    const tb = filterTodoTree(this.taskBoard, this.projectFilter);
     if (!tb.loaded) return div().p(16).text_color(t.dim).child("Loading registry/global-task-tree.json…");
     if (tb.error) return div().p(16).text_color(t.blocked ?? t.ansi1).child(`Cannot read registry/global-task-tree.json: ${tb.error}`);
     if (!tb.root || tb.total === 0) return div().p(16).text_color(t.dim).child("No nodes in registry/global-task-tree.json.");
@@ -540,7 +544,7 @@ export default class WorkflowBoard extends View {
               v_virtual_list(
                 "wf-todo-list",
                 rows.length,
-                26,
+                24,
                 (i) => rows[i].node.id,
                 (range) => {
                   const out = [];
@@ -592,6 +596,161 @@ export default class WorkflowBoard extends View {
       );
   }
 
+  filterBatchPlans(bp, project) {
+    if (!project || !bp.groups) return bp;
+    const groups = bp.groups
+      .map((g) => ({
+        ...g,
+        batchGroups: g.batchGroups
+          .map((bg) => ({ ...bg, batches: bg.batches.filter((b) => b.project === project) }))
+          .filter((bg) => bg.batches.length > 0),
+      }))
+      .filter((g) => g.batchGroups.length > 0);
+    const batches = groups.flatMap((g) => g.batchGroups.flatMap((bg) => bg.batches));
+    return { ...bp, groups, batches, total: batches.length };
+  }
+
+  batchStateColor(t, state) {
+    const s = String(state ?? "").toUpperCase();
+    if (s.includes("BLOCKED") || s.includes("FROZEN") || s.includes("FAIL")) return t.blocked ?? t.ansi1;
+    if (s.includes("DONE") || s.includes("ACCEPTED") || s.includes("MERGED")) return t.done ?? t.ansi2;
+    if (s.includes("WIP") || s.includes("REVIEW") || s.includes("CANDIDATE") || s.includes("READY")) return t.working ?? t.ansi3;
+    return t.muted;
+  }
+
+  renderBatchRow(t, cx, b) {
+    const expanded = this.expandedBatches.has(b.id);
+    const stColor = this.batchStateColor(t, b.state);
+    const glyph = stColor === (t.done ?? t.ansi2) ? "✓" : stColor === (t.blocked ?? t.ansi1) ? "●" : "○";
+    const toggle = () => {
+      if (expanded) this.expandedBatches.delete(b.id);
+      else this.expandedBatches.add(b.id);
+      cx.notify();
+    };
+    const detailLine = (label, text, color, labelColor) =>
+      h_flex()
+        .w_full()
+        .gap(6)
+        .items_center()
+        .text_size(10.5)
+        .child(div().flex_none().text_color(labelColor ?? t.accent).child(label))
+        .child(div().flex_1().min_w(0).text_color(color ?? t.muted).truncate().child(text));
+    const unitLines = Array.isArray(b.unitItems) && b.unitItems.length
+      ? b.unitItems.map((u) => {
+          if (typeof u === "string") return u;
+          const id = u.id ?? "";
+          const title = u.title ? ` ${u.title}` : "";
+          const meta = [u.state, u.priority, u.difficulty].filter((x) => x !== undefined && x !== null && x !== "").join(" · ");
+          return `${id}${title}${meta ? ` [${meta}]` : ""}`;
+        })
+      : [];
+    return v_flex()
+      .id(`wf-batch-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "_")}`)
+      .w_full()
+      .px(8)
+      .py(4)
+      .gap(2)
+      .rounded(3)
+      .hover((s) => s.bg(t.hover))
+      .cursor_pointer()
+      .on_click(toggle)
+      .child(
+        h_flex()
+          .w_full()
+          .gap(6)
+          .items_center()
+          .child(div().flex_none().text_color(stColor).child(glyph))
+          .child(div().flex_none().font_semibold().text_color(t.foreground).child(b.id || "—"))
+          .child(div().flex_1().min_w(0).text_color(t.muted).truncate().child(b.title || ""))
+          .child(div().flex_none().px(4).py(1).rounded(3).bg(t.chrome).text_size(9.5).text_color(t.muted).child(`${b.units} units`))
+          .child(div().flex_none().px(5).py(1).rounded(3).bg(t.raised).text_size(9.5).font_semibold().text_color(stColor).child(b.state || "—")),
+      )
+      .child(
+        h_flex()
+          .w_full()
+          .gap(5)
+          .items_center()
+          .text_size(10)
+          .text_color(t.muted)
+          .when(Boolean(b.owner), (el) => el.child(div().flex_none().child(b.owner)))
+          .when(Boolean(b.project), (el) => el.child(div().flex_none().px(4).rounded(3).bg(t.surface).child(b.project)))
+          .child(div().flex_1())
+          .child(div().flex_none().text_color(t.dim).child(expanded ? "▾" : "▸")),
+      )
+      .when(Boolean(b.nextAction), (el) =>
+        el.child(div().text_size(10.5).text_color(t.muted).truncate().child(`→ ${b.nextAction}`)),
+      )
+      .when(b.dependencies.length > 0, (el) =>
+        el.child(div().text_size(10.5).text_color(t.dim).truncate().child(`↳ ${b.dependencies.join(" · ")}`)),
+      )
+      .when(expanded, (el) =>
+        el.child(
+          v_flex()
+            .w_full()
+            .gap(2)
+            .pt(3)
+            .child(detailLine("ID", b.id, t.dim, t.accent))
+            .when(Boolean(b.typeLabel || b.batchGroup), (x) =>
+              x.child(detailLine("分组", [b.typeLabel, b.batchGroup].filter(Boolean).join(" / "))),
+            )
+            .when(Boolean(b.owner), (x) => x.child(detailLine("Owner", b.owner)))
+            .when(Boolean(b.project), (x) => x.child(detailLine("项目", b.project)))
+            .when(b.dependencies.length > 0, (x) => x.child(detailLine("依赖", b.dependencies.join(" · "))))
+            .when(Boolean(b.evidence), (x) => x.child(detailLine("证据", b.evidence)))
+            .when(unitLines.length > 0, (x) => x.child(detailLine("Units", unitLines.join(" | ")))),
+        ),
+      );
+  }
+
+  renderBatchPlans(t, cx) {
+    const bp = this.filterBatchPlans(this.batchPlans, this.projectFilter);
+    if (!bp.loaded) return div().p(16).text_color(t.dim).child("Loading registry/batch-plans/*.json…");
+    if (bp.error) return div().p(16).text_color(t.blocked ?? t.ansi1).child(`Cannot read registry/batch-plans/*.json: ${bp.error}`);
+    if (!bp.groups.length) return div().p(16).text_color(t.dim).child("No batch plans in registry/batch-plans/*.json.");
+    return v_flex()
+      .w_full()
+      .gap(6)
+      .children(
+        bp.groups.map((g) => {
+          const count = g.batchGroups.reduce((n, bg) => n + bg.batches.length, 0);
+          return v_flex()
+            .w_full()
+            .gap(3)
+            .child(
+              h_flex()
+                .w_full()
+                .px(4)
+                .py(2)
+                .items_center()
+                .gap(6)
+                .child(div().font_semibold().text_size(11.5).text_color(t.accent).child(g.label))
+                .child(div().flex_1())
+                .child(div().text_size(10.5).text_color(t.dim).child(`${count} batches`)),
+            )
+            .children(
+              g.batchGroups.map((bg) =>
+                v_flex()
+                  .w_full()
+                  .gap(3)
+                  .when(g.batchGroups.length > 1 || bg.key !== g.key, (el) =>
+                    el.child(
+                      h_flex()
+                        .w_full()
+                        .px(4)
+                        .items_center()
+                        .gap(6)
+                        .child(div().text_size(10.5).text_color(t.muted).child(bg.label))
+                        .child(div().flex_1())
+                        .child(div().text_size(10).text_color(t.dim).child(`${bg.batches.length}`)),
+                    ),
+                  )
+                  .children(bg.batches.map((b) => this.renderBatchRow(t, cx, b))),
+              ),
+            );
+        }),
+      );
+  }
+
   statusColor(t, status) {
     if (status === "blocked" || status === "error") return t.blocked ?? t.ansi1;
     if (status === "done") return t.done ?? t.ansi2;
@@ -614,13 +773,11 @@ export default class WorkflowBoard extends View {
     return v_flex()
       .id(`wf-row-${r.address}`)
       .w_full()
-      .px(10)
-      .py(7)
-      .gap(4)
-      .rounded(7)
-      .bg(isBlocked ? t.raised : t.surface)
-      .border(1)
-      .border_color(isBlocked ? stColor : t.border)
+      .px(8)
+      .py(5)
+      .gap(3)
+      .rounded(4)
+      .when(isBlocked, (el) => el.bg(t.raised))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click(() => this.jumpTo(r))
@@ -743,9 +900,16 @@ export default class WorkflowBoard extends View {
     const onBatches = this.filter === "batches";
     const onTaskView = onBoard || onBatches;
     const { rows, errorCount } = onTaskView ? { rows: [], errorCount: 0 } : this.buildRows();
-    const tb = this.taskBoard;
-    const bp = this.batchPlans;
+    const tbRaw = this.taskBoard;
+    const bpRaw = this.batchPlans;
+    const tb = filterTodoTree(tbRaw, this.projectFilter);
+    const bp = this.filterBatchPlans(bpRaw, this.projectFilter);
     const todo = todoTasks(tb);
+    const projectOptions = Array.from(new Set([
+      ...todoTasks(tbRaw).open.concat(todoTasks(tbRaw).done).map((n) => n.project || n.line),
+      ...(bpRaw.batches || []).map((b) => b.project),
+      ...rows.map((r) => r.project),
+    ].filter(Boolean))).sort();
     const todoBlocked = todo.open.filter((n) =>
       ["BLOCKED", "REWORK", "UNKNOWN", "WAITING_RESOURCE", "REFRAME_REQUIRED"].includes(n.state),
     ).length;
@@ -777,11 +941,12 @@ export default class WorkflowBoard extends View {
       : onBatches
         ? Boolean(bp.error)
         : blockedCount > 0;
-    const todoChipCount = !tb.loaded ? "…" : tb.error ? "!" : todo.open.length;
-    const batchChipCount = !bp.loaded ? "…" : bp.error ? "!" : bp.total;
+    const todoChipCount = !tbRaw.loaded ? "…" : tbRaw.error ? "!" : todo.open.length;
+    const batchChipCount = !bpRaw.loaded ? "…" : bpRaw.error ? "!" : bp.total;
 
     const visible = rows.filter((r) => {
       if (onTaskView) return false;
+      if (this.projectFilter && r.project !== this.projectFilter) return false;
       if (this.machineFilter !== "all" && r.machineLabel !== this.machineFilter) return false;
       if (this.filter === "tasks") return r.isSubagent;
       if (this.filter === "blocked") return r.status === "blocked" || r.status === "error" || r.warnings.length > 0;
@@ -799,6 +964,7 @@ export default class WorkflowBoard extends View {
         if (e.key === "r") {
           this.refreshGit(cx, true);
           this.loadTaskBoard(cx, true);
+          this.loadBatchPlans(cx, true);
         }
         if (e.key === "1") { this.filter = "taskboard"; this.loadTaskBoard(cx, true); cx.notify(); }
         if (e.key === "2") { this.filter = "tasks"; cx.notify(); }
@@ -806,7 +972,11 @@ export default class WorkflowBoard extends View {
         if (e.key === "4") { this.filter = "all"; cx.notify(); }
         if (e.key === "5") { this.filter = "batches"; this.loadBatchPlans(cx, true); cx.notify(); }
         if (e.key === "d" && onBoard) { this.showDone = !this.showDone; cx.notify(); }
-        if (e.key === "escape" && ov) closeOverlay(ov);
+        if (e.key === "p") { this.projectMenuOpen = !this.projectMenuOpen; cx.notify(); }
+        if (e.key === "escape") {
+          if (this.projectMenuOpen) { this.projectMenuOpen = false; cx.notify(); }
+          else if (ov) closeOverlay(ov);
+        }
       })
       .child(
         // Header bar
@@ -820,16 +990,49 @@ export default class WorkflowBoard extends View {
           .border_b(1)
           .border_color(t.border)
           .child(div().flex_none().font_semibold().text_size(13.5).child(docked ? "Workflow" : "Workflow Board"))
+          .child(div().flex_none().child(
+            this.chip(t, "wf-project", `${this.projectFilter || "全部项目"} ▾`, Boolean(this.projectFilter) || this.projectMenuOpen, (_e, cx) => {
+              this.projectMenuOpen = !this.projectMenuOpen;
+              cx.notify();
+            }),
+          ))
           .child(div().flex_1().min_w(0).text_size(11.5).truncate().text_color(summaryHot ? (t.blocked ?? t.ansi1) : t.muted).child(summary))
           .child(div().flex_none().child(
             this.chip(t, "wf-refresh", this.probing ? "…" : docked ? "Refresh" : "Refresh git (r)", false, (_e, cx) => {
               this.refreshGit(cx, true);
               this.loadTaskBoard(cx, true);
+              this.loadBatchPlans(cx, true);
             }),
           ))
           .when(Boolean(ov), (el) =>
             el.child(div().flex_none().child(this.chip(t, "wf-close", "✕", false, () => closeOverlay(ov)))),
           ),
+      )
+      .when(this.projectMenuOpen, (el) =>
+        el.child(
+          h_flex()
+            .w_full()
+            .px(12)
+            .py(5)
+            .gap(4)
+            .items_center()
+            .flex_wrap()
+            .bg(t.surface)
+            .border_b(1)
+            .border_color(t.border)
+            .child(this.chip(t, "p-all", "全部项目", !this.projectFilter, (_e, cx) => {
+              this.projectFilter = "";
+              this.projectMenuOpen = false;
+              cx.notify();
+            }))
+            .children(projectOptions.map((p) =>
+              this.chip(t, `p-${p}`, p, this.projectFilter === p, (_e, cx) => {
+                this.projectFilter = p;
+                this.projectMenuOpen = false;
+                cx.notify();
+              }),
+            )),
+        ),
       )
       .child(
         // Filter bar
@@ -897,8 +1100,8 @@ export default class WorkflowBoard extends View {
           .text_color(t.dim)
           .child(
             docked
-              ? "Read-only · 1 Todo · 2 Live · 3 Warn · 4 All · 5 Batches · d Done · r Refresh"
-              : "Read-only · 1 Todo, 2 Live, 3 Warn, 4 All, 5 Batches · Click row · d Done · r Refresh · Esc Close",
+              ? "Read-only · 1 Todo · 2 Live · 3 Warn · 4 All · 5 Batches · p Project · d Done · r Refresh"
+              : "Read-only · 1 Todo, 2 Live, 3 Warn, 4 All, 5 Batches · p Project · d Done · r Refresh · Esc Close",
           ),
       );
   }

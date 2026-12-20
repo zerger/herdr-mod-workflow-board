@@ -2,9 +2,9 @@
 
 A read-only [Herdr App](https://herdr.dev) mod for viewing a task tree, batch plans, and live agents in one panel:
 
-- **Todo** (default) — reads a local JSON task tree and renders a folder-style two-pane view: an indented, collapsible `Goal → Phase → Workstream → Task` tree control on top and a fixed detail pane below for the selected node (status, owner, next action, blocked/unknown reason, scope, acceptance, evidence, dependencies, updated time). Completed/stopped leaves are hidden by default; press `d` to show the full tree.
+- **Todo** (default) — reads a local JSON task tree and renders a folder-style two-pane view: a compact, flat `Goal → Phase → Workstream → Task` tree control on top and a fixed detail pane below for the selected node (status, owner, next action, blocked/unknown reason, scope, acceptance, evidence, dependencies, updated time). Completed/stopped leaves are hidden by default; press `d` to show the full tree. Use the header project selector (`p`) to filter Todo, Batches and Live views by `project`/`line`.
 - **Batches** — optional read-only projection of `batch-plans/*.json` files, grouped by type / batch group, showing units, owner, state, dependencies, and next action.
-- **Live Agents** — lists live Herdr terminals sorted by urgency (`blocked/error` → `done` → `working` → `idle`), with labels, read-only git branch/HEAD/dirty status, hygiene warnings, and click-to-focus/peek.
+- **Live Agents** — compact flat rows sorted by urgency (`blocked/error` → `done` → `working` → `idle`), with labels, read-only git branch/HEAD/dirty status, hygiene warnings, and click-to-focus/peek.
 
 It never writes task state, sends input to agents, kills terminals, or changes repos. The views are just viewers for JSON files you manage separately.
 
@@ -135,6 +135,7 @@ The Task Tree and Batches views expect the shapes above; they do not read Agent 
 | `4` | All terminals |
 | `5` | Batches view |
 | `d` | Toggle completed/stopped leaves in Todo |
+| `p` | Toggle the project filter menu |
 | `r` | Refresh git probes and reload task tree + batch plans |
 | click a Todo row | Select a node and show it in the detail pane below |
 | click a Todo group | Expand/collapse its children and select it |

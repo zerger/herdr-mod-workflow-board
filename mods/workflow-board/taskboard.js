@@ -277,3 +277,23 @@ export function todoTree(tree, includeClosed = false) {
   };
   return tree.root ? visit(tree.root) : null;
 }
+
+// Project filter: keep matching leaves and all ancestors; a matching ancestor
+// keeps its whole subtree (tasks often inherit project/line from the phase).
+export function filterTodoTree(tree, project) {
+  if (!tree || !tree.root || !project) return tree;
+  const visit = (n, inherited) => {
+    const matches = inherited || n.project === project || n.line === project;
+    const leaf = n.children.length === 0 && n.node_type !== "goal" && n.node_type !== "phase";
+    if (leaf) return matches ? n : null;
+    const kids = n.children.map((c) => visit(c, matches)).filter(Boolean);
+    if (kids.length === 0) return null;
+    return { ...n, children: kids };
+  };
+  const root = visit(tree.root, false);
+  if (!root) return { ...tree, root: null, nodes: [], total: 0 };
+  const nodes = [];
+  const walk = (n) => { nodes.push(n); n.children.forEach(walk); };
+  walk(root);
+  return { ...tree, root, nodes, total: nodes.length };
+}
